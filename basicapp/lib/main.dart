@@ -3,8 +3,10 @@ import 'package:flutter/widget_previews.dart';
 import 'package:http/http.dart' as http;
 
 // Default IP of an ESP32 running as its own access point.
-const esp32Host = '192.168.4.1'; //change
-const demoMode = true; // set to false when the ESP32 is connected
+const esp32Host = '192.168.4.1'; //Used for direct board connection
+const demoMode = false; // set to false when the ESP32 is connected
+//virtual ESP32 URL FOR TESTING
+const String baseUrl = 'http://127.0.0.1:3080/api/gateway/e665b771-95d6-40d8-8e52-38193a837a73::esp32'; //esp connect url 
 
 void main() => runApp(
   MaterialApp(
@@ -38,46 +40,48 @@ class _LedPageState extends State<LedPage> {
   var _confirmed = (on: false, blink: false, hz: 2.0);
 
   Future<void> _send() async {
-    if (demoMode) return setState(() {}); // No board: just redraw the screen.
-    // Sends current state to ESP32
-    setState(() => _busy = true); // blocks taps while the request is loading
-    final next = (
-      on: _on,
-      blink: _blink,
-      hz: _hz,
-    ); // data record holding current state of the LED, blink, and frequency.
-    final uri = Uri.http(esp32Host, '/set', {
-      // Creates a URI to send the request to the ESP32.
-      'on': next.on ? '1' : '0', // Converts the boolean value of next.on to a string '1' or '0'.
-      'blink': next.blink ? '1' : '0', // state of led. Converts the boolean value of next.blink to a string '1' or '0'.
-      'ms': '${(500 / next.hz).round()}', // sets the half period of the blinking in milliseconds, calculated by dividing 500 by the frequency in Hz and rounding to the nearest integer.
-    });
+    if (demoMode) return setState(() {});
+    setState(() => _busy = true);
+    final next = (on: _on, blink: _blink, hz: _hz);
+
+    // Build URL directly so "::esp32" is NOT altered by .replace()
+    final onParam = next.on ? '1' : '0';
+    final blinkParam = next.blink ? '1' : '0';
+    final msParam = '${(500 / next.hz).round()}';
+    final uri = Uri.parse('$baseUrl/set/$onParam/$blinkParam/$msParam');
+
+
+    debugPrint('SENDING URL: $uri');
 
     try {
-      // 'try' function attempts to send request.
-      final res = await http.get(uri).timeout(const Duration(seconds: 3)); // Sends a GET request to the ESP32 and waits for a response, with a timeout of 3 seconds.
-      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}'); // If the response status code is not 200 (OK), throw an exception with the status code.
-      _confirmed = next; // If the request is successful, update the confirmed state to the current state.
-    } catch (_) {
-      //failure scenario
+      final res = await http.get(uri).timeout(const Duration(seconds: 10));
+      debugPrint('RESPONSE: ${res.statusCode} -> ${res.body}');
+      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+      _confirmed = next;
+    } catch (e) {
+      debugPrint('FLUTTER HTTP ERROR: $e');
       if (!mounted) return;
       _on = _confirmed.on;
       _blink = _confirmed.blink;
       _hz = _confirmed.hz;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Can't reach the ESP32. Check your Wi-Fi connection."),
-        ),
+        SnackBar(content: Text('Error: $e')),
       );
     }
+
     if (mounted) setState(() => _busy = false);
   }
 
   // The big button turns the LED on, or turns everything off.
   void _togglePower() {
-    _on = !_on; // only the button powers the LED; _blink is left as set
-    _send(); // Send the new state to the ESP32.
+    debugPrint('BIG BUTTON TAPPED! Before: _on=$_on');
+    setState(() {
+      _on = !_on;
+    });
+    debugPrint('After setState: _on=$_on');
+    _send();
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -126,10 +130,13 @@ class _LedPageState extends State<LedPage> {
                       Switch(
                         //switch widget
                         value: _blink,
-                        onChanged: (value) {
-                          _blink = value; // only chooses blinking or steady
-                          _send();
-                        },
+                          onChanged: (value) {
+    setState(() {
+      _blink = value;
+    });
+    _send();
+  },
+
                       ),
                       Expanded(
                         child: Slider(
