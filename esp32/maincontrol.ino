@@ -1,9 +1,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 
-const char* SSID = "ESP32-LED";
-const char* PASSWORD = "led12345";  // at least 8 characters
-const int LED_PIN = 2;              // onboard LED on many dev boards
+const int LED_PIN = 4; // Pin 4 (D4)
 
 WebServer server(80);
 
@@ -13,28 +11,93 @@ unsigned long halfPeriodMs = 250;
 unsigned long lastToggle = 0;
 bool blinkLevel = false;
 
-void handleSet() {
-  ledOn = server.arg("on") == "1"; //function argument scan for on == 1 true/false
-  blinking = server.arg("blink") == "1"; //scan for if state is blinking or not
-  long ms = server.arg("ms").toInt(); // convert the argument to an integer
-  if (ms >= 20) halfPeriodMs = ms; // set the half-period for blinking, with a minimum of 20 ms
-  if (!blinking) digitalWrite(LED_PIN, ledOn); //if not blinking straight set LED ON
-  server.send(200, "text/plain", "OK");
+// helper function to reply to app
+String stateReply()
+{
+  return String(ledOn ? 1 : 0) + "," + String(blinking ? 1 : 0) + "," + String(halfPeriodMs);
 }
 
-void setup() {
+void handleSet()
+{
+  String path = server.uri(); // e.g., "/set/1/0/250"
+
+  if (path.startsWith("/set/"))
+  {
+    String params = path.substring(5); // "1/0/250"
+    int firstSlash = params.indexOf('/');
+    int secondSlash = params.indexOf('/', firstSlash + 1);
+
+    if (firstSlash != -1 && secondSlash != -1)
+    {
+      ledOn = params.substring(0, firstSlash) == "1";
+      blinking = params.substring(firstSlash + 1, secondSlash) == "1";
+      long ms = params.substring(secondSlash + 1).toInt();
+      if (ms >= 20)
+        halfPeriodMs = ms;
+    }
+  }
+  else
+  {
+    ledOn = server.arg("on") == "1";
+    blinking = server.arg("blink") == "1";
+    long ms = server.arg("ms").toInt();
+    if (ms >= 20)
+      halfPeriodMs = ms;
+  }
+
+  if (!ledOn)
+  {
+    digitalWrite(LED_PIN, LOW);
+  }
+  else if (!blinking)
+  {
+    digitalWrite(LED_PIN, HIGH);
+  }
+
+  Serial.println("Updated -> on: " + String(ledOn) + ", blink: " + String(blinking) + ", ms: " + String(halfPeriodMs));
+
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(200, "text/plain", stateReply());
+}
+
+void setup()
+{
+  Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
-  WiFi.softAP(SSID, PASSWORD);  // IP: 192.168.4.1
-  server.on("/set", handleSet);
+
+  Serial.print("Connecting to WiFi");
+  WiFi.begin("Velxio-GUEST", "");
+  while (WiFi.status() != WL_CONNECTED)
+  {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nConnected!");
+
+  // Catch both /set/1/0/250 and /set?on=1...
+  server.onNotFound([]()
+                    {
+    if (server.uri().startsWith("/set")) {
+      handleSet();
+    } else {
+      server.sendHeader("Access-Control-Allow-Origin", "*");
+      server.send(404, "text/plain", "Not found: " + server.uri());
+    } });
+
   server.begin();
+  Serial.print("Server started at: http://");
+  Serial.print(WiFi.localIP());
+  Serial.println("/");
 }
 
-void loop() {
+void loop()
+{
   server.handleClient();
 
-  if (blinking && millis() - lastToggle >= halfPeriodMs) { // Check if it's time to toggle the LED state
-    lastToggle = millis(); // Update the last toggle time
-    blinkLevel = !blinkLevel; // Toggle the blink level
-    digitalWrite(LED_PIN, blinkLevel); // Set the LED state based on the blink level
+  if (ledOn && blinking && millis() - lastToggle >= halfPeriodMs)
+  {
+    lastToggle = millis();
+    blinkLevel = !blinkLevel;
+    digitalWrite(LED_PIN, blinkLevel);
   }
 }
